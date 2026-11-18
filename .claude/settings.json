@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./var/**)",
+      "Read(./.next*/**)",
+      "Read(./test-results/**)"
+    ]
+  }
+}

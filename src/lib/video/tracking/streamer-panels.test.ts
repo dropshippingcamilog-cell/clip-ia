@@ -92,3 +92,23 @@ describe("streamer de GTA VI: cámara que no está en todo el clip", () => {
     expect(streamerPanelsFromFaces(rare, W, H, undefined, 0.32, 0.33, true)).toBeNull();
   });
 });
+
+describe("dos caras dentro de la misma cámara", () => {
+  // Fuente de 1920x1080: la cara real del streamer y, junto a ella, un póster que el detector toma por una cara más quieta.
+  const real = (i: number): SeenFace => ({ cx: 1632 + (i % 3), cy: 345 + (i % 2), width: 80, height: 100, score: 0.93 });
+  const poster: SeenFace = { cx: 1766, cy: 454, width: 60, height: 76, score: 0.77 };
+  const clip = Array.from({ length: 12 }, (_, i) => [real(i), poster]);
+
+  it("gana la cara de la que el detector está más seguro, aunque el póster esté más quieto", () => {
+    const found = streamerPanelsFromFaces(clip, 1920, 1080);
+    expect(found).not.toBeNull();
+    expect(found!.face.cy).toBeLessThan(400);
+    expect(found!.camera.y + found!.camera.height / 2).toBeLessThan(450);
+  });
+
+  it("sigue eligiendo la cara que está en más cuadros cuando la diferencia de presencia es grande", () => {
+    const rare = Array.from({ length: 12 }, (_, i) => (i < 4 ? [real(i), poster] : [poster]));
+    const found = streamerPanelsFromFaces(rare, 1920, 1080);
+    expect(found!.face.cy).toBeGreaterThan(400);
+  });
+});

@@ -48,6 +48,11 @@ export type SeenFace = { cx: number; cy: number; width: number; height: number; 
 const RELAXED = { radius: 0.07, presence: 0.3, drift: 0.07, minFrames: 3, score: 0.85, side: 0.32 };
 const medianOf = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const onSide = (cx: number, sourceWidth: number) => cx < sourceWidth * RELAXED.side || cx > sourceWidth * (1 - RELAXED.side);
+/** Median detector confidence of a cluster of faces; clusters without scores count as confident enough to tie. */
+const clusterScore = (members: SeenFace[]) => {
+  const scores = members.flatMap((member) => (member.score === undefined ? [] : [member.score]));
+  return scores.length ? medianOf(scores) : 0.9;
+};
 const confidentFace = (members: SeenFace[]) => {
   const scores = members.flatMap((member) => (member.score === undefined ? [] : [member.score]));
   return !scores.length || medianOf(scores) >= RELAXED.score;
@@ -100,7 +105,15 @@ export function streamerPanelsFromFaces(frames: SeenFace[][], sourceWidth: numbe
         && item.faceHeight <= sourceHeight * maxFaceHeightShare && onSide(item.cluster.cx, sourceWidth) && confidentFace(item.cluster.members)
       : item.presence >= 0.5 && item.drift <= 0.03 && item.faceHeight <= sourceHeight * maxFaceHeightShare)
     .filter((item) => !preferred || Math.hypot(item.cluster.cx - preferred.cx, item.cluster.cy - preferred.cy) < sourceWidth * 0.08)
-    .sort((a, b) => b.presence - a.presence || a.drift - b.drift);
+    // Two steady "faces" in the same overlay (the real one and a poster or a mask behind it): the one the detector is
+    // surer about wins, and only then the steadiest. A frozen false face must not beat a living one for being still.
+    .sort((a, b) => {
+      if (Math.abs(a.presence - b.presence) > 0.15) return b.presence - a.presence;
+      const scoreA = clusterScore(a.cluster.members);
+      const scoreB = clusterScore(b.cluster.members);
+      if (Math.abs(scoreA - scoreB) > 0.04) return scoreB - scoreA;
+      return b.presence - a.presence || a.drift - b.drift;
+    });
   const best = candidates[0];
   if (!best) return null;
 

@@ -344,3 +344,11 @@ El usuario aprobó descargar e integrar todo («hazlo todo», «todos»). Medido
   - Banco de 11: acierto 13e5 81 %, c033 73 → 74 %; idas y vueltas 2 → 1; caras al borde 356 → 335.
   - 12 clips del 16-11: sostenido 90 → 90,6 %; borde 307 → 274; idas y vueltas 9 → 12, pero las nuevas son de ida larga (3–12 s), no vaivenes.
   - Tests: framing 245/245.
+
+## Streamer de Kick: cara falsa dentro de la cámara (23 nov)
+
+- **Síntoma:** en los clips del proyecto "Probé TODOS los JUEGOS OCULTOS de GTA 6" el panel de cámara salía con la frente cortada y una tira oscura del juego con línea de neón bajo la cara (clips 3, 4, 5); el clip 6 caía al layout de respaldo.
+- **Causa:** dentro de la webcam el detector veía dos "caras" a la vez: la real (puntuación 0,93) y un póster (0,77, más quieto). `streamerPanelsFromFaces` desempataba por menor deriva y elegía el póster, 10 % de la altura más abajo.
+- **Arreglo:** `src/lib/video/tracking/streamer-panels.ts`: con presencias parecidas (diferencia ≤ 0,15) gana la cara de mayor puntuación mediana (`clusterScore`) y solo después la más estable. Pruebas nuevas al final de `streamer-panels.test.ts`; 627 pruebas de video pasan.
+- **Verificado:** clips 3, 4, 5, 6, 7 y 8 re-renderizados y revisados por un subagente: cara completa, sin tira, layout correcto. El 6 ya no cae al respaldo.
+- **Pendiente:** el panel de juego puede dejar ver un borde del recuadro de la cámara a la derecha (los bordes del overlay se miden unos 100 px dentro del real); los clips 1 y 2 no se re-renderizaron con el arreglo del 4 al 8 (el 2 sí tras el reinicio del worker); varios momentos elegidos caen en pantallas de carga o negro (selección por audio); `src/lib/owner*.ts` (`owner-access`, `owner-http`) no existen aunque `api/owner/*` y `api/auth` los importan: `tsc` falla por eso, no por este cambio.

@@ -1,0 +1,41 @@
+# Render Blueprint: solo la web (plan gratuito). No incluye el procesador de videos (worker),
+# que necesita un plan de pago con disco persistente.
+services:
+  - type: web
+    name: clip-ia
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci --include=dev && npm run build
+    # Migra la base, crea la cuenta propietaria (solo si no existe) y arranca la web.
+    startCommand: >-
+      export BETTER_AUTH_URL="$RENDER_EXTERNAL_URL" APP_URL="$RENDER_EXTERNAL_URL" &&
+      npx drizzle-kit migrate &&
+      node --import tsx scripts/bootstrap-owner.mts &&
+      npx next start -p $PORT -H 0.0.0.0
+    healthCheckPath: /login
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: NODE_ENV
+        value: production
+      - key: LOCAL_MODE
+        value: "false"
+      - key: OWNER_EMAIL
+        value: dropshippingcamilog@gmail.com
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clip-ia-db
+          property: connectionString
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      # La contraseña del administrador (16 a 128 caracteres) la escribes tú en el panel de Render.
+      - key: OWNER_INITIAL_PASSWORD
+        sync: false
+
+databases:
+  - name: clip-ia-db
+    plan: free
+    region: oregon
+    databaseName: clipia
+    user: clipia

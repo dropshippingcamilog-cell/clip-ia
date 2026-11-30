@@ -3,6 +3,7 @@ setlocal
 cd /d "%~dp0"
 title Clip IA - inicio
 set "CLIPIA_HOME=%LOCALAPPDATA%\clip-ia"
+set "PATH=%CLIPIA_HOME%\node;%PATH%"
 set "PGBIN=%CLIPIA_HOME%\pgsql\bin"
 set "PGDATA=%CLIPIA_HOME%\data"
 
@@ -51,7 +52,7 @@ if errorlevel 1 (
 
 echo Revisando requisitos para procesar videos...
 call node scripts\preflight.mjs
-if errorlevel 1 echo El diagnóstico encontró requisitos pendientes; la web puede abrirse, pero algunas funciones no estarán disponibles.
+if errorlevel 1 echo El diagn??stico encontr?? requisitos pendientes; la web puede abrirse, pero algunas funciones no estar??n disponibles.
 
 rem The worker and the web run hidden in the background (no windows that could be closed by accident) and restart
 rem themselves if they stop. They are checked separately, so whichever part is missing gets started.

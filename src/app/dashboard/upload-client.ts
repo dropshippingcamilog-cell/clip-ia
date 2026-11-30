@@ -12,6 +12,22 @@ export function fileMime(file: File) {
 }
 
 const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+const UPLOAD_CONTROL_TIMEOUT_MS = 30_000;
+const UPLOAD_CHUNK_TIMEOUT_MS = 120_000;
+const UPLOAD_FINALIZE_TIMEOUT_MS = 15 * 60_000;
+
+async function uploadFetch(input: RequestInfo | URL, init: RequestInit, timeoutMs: number, timeoutMessage: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(timeoutMessage);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 function uploadSessionStorageKey(projectId: string, file: File, purpose = "source") {
   const purposePart = purpose === "source" ? "" : `:${purpose}`;
@@ -32,7 +48,7 @@ function getUploadSessionKey(projectId: string, file: File, purpose = "source") 
 }
 
 async function uploadOffset(assetId: string) {
-  const response = await fetch(`/api/uploads/${assetId}/chunks`, { cache: "no-store" });
+  const response = await uploadFetch(`/api/uploads/${assetId}/chunks`, { cache: "no-store" }, UPLOAD_CONTROL_TIMEOUT_MS, "El servidor no respondió al consultar el avance. Vuelve a intentarlo para reanudar la carga.");
   const body = await json(response);
   if (!response.ok || typeof body.offset !== "number") throw new Error((body.message as string) ?? "No se pudo consultar la carga reanudable.");
   return body.offset;
@@ -47,11 +63,11 @@ async function putFileResumably(assetId: string, file: File, onProgress: (value:
   while (offset < file.size) {
     const end = Math.min(file.size, offset + UPLOAD_CHUNK_BYTES);
     try {
-      const response = await fetch(`/api/uploads/${assetId}/chunks`, {
+      const response = await uploadFetch(`/api/uploads/${assetId}/chunks`, {
         method: "PUT",
         headers: { "Content-Range": `bytes ${offset}-${end - 1}/${file.size}`, "Content-Type": fileMime(file) },
         body: file.slice(offset, end),
-      });
+      }, UPLOAD_CHUNK_TIMEOUT_MS, "La conexión dejó de responder durante la carga. Vuelve a intentarlo; se continuará desde los bytes recibidos.");
       const body = await json(response);
       if (!response.ok) {
         if (typeof body.offset === "number" && body.offset >= 0 && body.offset <= file.size) {
@@ -87,16 +103,16 @@ export async function createProject(name: string) {
 /** Reserves the asset, transfers the bytes and asks the server to verify the real content. Returns the asset id. */
 export async function uploadMedia(projectId: string, file: File, onProgress: (value: number) => void, hookPanel?: HookPanelSelection, kingLeagueLogo?: File) {
   const session = getUploadSessionKey(projectId, file);
-  const setup = await fetch("/api/uploads", {
+  const setup = await uploadFetch("/api/uploads", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ projectId, name: file.name, size: file.size, type: fileMime(file), sessionKey: session.key }),
-  });
+  }, UPLOAD_CONTROL_TIMEOUT_MS, "El servidor tardó demasiado en preparar la carga. Vuelve a intentarlo.");
   const setupBody = await json(setup);
   if (!setup.ok) throw new Error((setupBody.message as string) ?? "No se pudo preparar el archivo.");
   const { asset } = setupBody as { asset: { id: string } };
   await putFileResumably(asset.id, file, onProgress);
-  const complete = await fetch(`/api/uploads/${asset.id}/complete`, { method: "POST" });
+  const complete = await uploadFetch(`/api/uploads/${asset.id}/complete`, { method: "POST" }, UPLOAD_FINALIZE_TIMEOUT_MS, "La verificación del archivo tardó demasiado. Recarga el proyecto para comprobar si terminó antes de volver a cargarlo.");
   const completeBody = await json(complete);
   if (!complete.ok) throw new Error((completeBody.message as string) ?? "No se pudo verificar la carga.");
   if (session.storageKey) localStorage.removeItem(session.storageKey);
@@ -110,31 +126,31 @@ export async function uploadHookPanel(projectId: string, assetId: string, select
   if (!fileMime(selection.file).startsWith("video/")) {
     const data = new FormData();
     data.append("image", selection.file);
-    const response = await fetch(`/api/uploads/${assetId}/hook-image`, { method: "POST", body: data });
+    const response = await uploadFetch(`/api/uploads/${assetId}/hook-image`, { method: "POST", body: data }, UPLOAD_FINALIZE_TIMEOUT_MS, "El servidor tardó demasiado en guardar el medio de Hook. Vuelve a intentarlo.");
     const body = await json(response);
     if (!response.ok) throw new Error((body.message as string) ?? "No se pudo guardar el medio del panel Hook.");
     return { kind: "image" as const, durationSeconds: null };
   }
 
   const session = getUploadSessionKey(projectId, selection.file, `hook-video:${assetId}`);
-  const setup = await fetch("/api/uploads", {
+  const setup = await uploadFetch("/api/uploads", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ projectId, name: selection.file.name, size: selection.file.size, type: fileMime(selection.file), sessionKey: session.key, hookVideoParentAssetId: assetId }),
-  });
+  }, UPLOAD_CONTROL_TIMEOUT_MS, "El servidor tardó demasiado en preparar el video inferior de Hook. Vuelve a intentarlo.");
   const setupBody = await json(setup);
   if (!setup.ok) throw new Error((setupBody.message as string) ?? "No se pudo preparar el video inferior de Hook.");
   const { asset } = setupBody as { asset: { id: string } };
   await putFileResumably(asset.id, selection.file, onProgress);
-  const complete = await fetch(`/api/uploads/${asset.id}/complete`, { method: "POST" });
+  const complete = await uploadFetch(`/api/uploads/${asset.id}/complete`, { method: "POST" }, UPLOAD_FINALIZE_TIMEOUT_MS, "La verificación del video inferior tardó demasiado. Recarga el proyecto para comprobar si terminó antes de volver a cargarlo.");
   const completeBody = await json(complete);
   if (!complete.ok) throw new Error((completeBody.message as string) ?? "No se pudo verificar el video inferior.");
   if (session.storageKey) localStorage.removeItem(session.storageKey);
-  const response = await fetch(`/api/uploads/${assetId}/hook-video`, {
+  const response = await uploadFetch(`/api/uploads/${assetId}/hook-video`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ videoAssetId: asset.id, startSeconds: selection.startSeconds }),
-  });
+  }, UPLOAD_FINALIZE_TIMEOUT_MS, "El servidor tardó demasiado en preparar el video inferior de Hook. Vuelve a intentarlo.");
   const body = await json(response);
   if (!response.ok) throw new Error((body.message as string) ?? "No se pudo asociar el video al panel Hook.");
   return { kind: "video" as const, durationSeconds: Number(body.durationSeconds) };
